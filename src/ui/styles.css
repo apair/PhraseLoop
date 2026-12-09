@@ -97,7 +97,14 @@ kbd {
 .badge-newest { background: var(--primary); }
 .badge-difficult { background: var(--again); }
 .badge-older { background: var(--muted); }
-.flash { min-height: 240px; justify-content: center; }
+.flash { min-height: 240px; justify-content: center; touch-action: pan-y; transition: transform 160ms ease; }
+.flash.dragging { transition: none; }
+.swipe-hint {
+  border: 1px dashed var(--border);
+  background: transparent;
+  color: var(--muted);
+  font-weight: 600;
+}
 .label { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin: 0 0 2px; }
 .original { font-size: 1.4rem; font-weight: 600; margin: 0; overflow-wrap: anywhere; }
 .alts { font-size: 1.15rem; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }

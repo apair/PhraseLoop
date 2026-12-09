@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { db } from '../data/db';
+import { isSwipeRight } from '../lib/swipe';
 import { isSessionComplete } from '../lib/timer';
 import { getOrCreateSession, openSessionTimer, pauseSessionTimer, rateCard } from '../services/session';
 import type { Correction, DailySession, Group, Rating } from '../types';
@@ -20,6 +21,17 @@ export function Review({ onExit }: { onExit: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [loading, setLoading] = useState(true);
+  const [coarse, setCoarse] = useState(() => window.matchMedia('(pointer: coarse)').matches);
+  const [dragX, setDragX] = useState(0);
+  const swipe = useRef<{ x: number; y: number; dx: number; dy: number } | null>(null);
+
+  useEffect(() => {
+    const mq = window.matchMedia('(pointer: coarse)');
+    const apply = () => setCoarse(mq.matches);
+    apply();
+    mq.addEventListener('change', apply);
+    return () => mq.removeEventListener('change', apply);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -159,14 +171,51 @@ export function Review({ onExit }: { onExit: () => void }) {
       <SessionClock session={session} />
       <progress value={session.completedCardIds.length} max={total} aria-label="Session progress" />
 
-      <article className="card flash" aria-label="Flashcard">
+      <article
+        className={`card flash${dragX > 0 ? ' dragging' : ''}`}
+        aria-label="Flashcard"
+        style={dragX > 0 ? { transform: `translateX(${dragX}px)` } : undefined}
+        onTouchStart={(e) => {
+          if (revealed || e.touches.length !== 1) return;
+          const t = e.touches[0];
+          swipe.current = { x: t.clientX, y: t.clientY, dx: 0, dy: 0 };
+        }}
+        onTouchMove={(e) => {
+          const current = swipe.current;
+          if (!current || e.touches.length !== 1) return;
+          const t = e.touches[0];
+          current.dx = t.clientX - current.x;
+          current.dy = t.clientY - current.y;
+          if (current.dx > 0 && Math.abs(current.dx) > Math.abs(current.dy)) {
+            setDragX(Math.min(current.dx, 140));
+          } else {
+            setDragX(0);
+          }
+        }}
+        onTouchEnd={() => {
+          const current = swipe.current;
+          swipe.current = null;
+          setDragX(0);
+          if (current && isSwipeRight(current.dx, current.dy)) setRevealed(true);
+        }}
+        onTouchCancel={() => {
+          swipe.current = null;
+          setDragX(0);
+        }}
+      >
         <p className="label">How would you say this naturally?</p>
         <p className="original" lang="en">{card.original}</p>
 
         {!revealed ? (
-          <button className="primary" onClick={() => setRevealed(true)} autoFocus>
-            Show answer <kbd>Space</kbd>
-          </button>
+          coarse ? (
+            <button type="button" className="swipe-hint" onClick={() => setRevealed(true)}>
+              Swipe right for the answer
+            </button>
+          ) : (
+            <button className="primary" onClick={() => setRevealed(true)} autoFocus>
+              Show answer <kbd>Space</kbd>
+            </button>
+          )
         ) : (
           <div className="answer stack">
             <div>
