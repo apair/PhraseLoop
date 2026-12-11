@@ -43,6 +43,7 @@ h2, h3, h4 { margin: 0 0 8px; }
 .stack { display: flex; flex-direction: column; gap: 14px; }
 .row { display: flex; gap: 8px; flex-wrap: wrap; }
 .center { text-align: center; align-items: center; }
+.center .undo-bar { align-self: stretch; text-align: start; }
 .card {
   background: var(--surface);
   border: 1px solid var(--border);
@@ -97,14 +98,42 @@ kbd {
 .badge-newest { background: var(--primary); }
 .badge-difficult { background: var(--again); }
 .badge-older { background: var(--muted); }
-.flash { min-height: 240px; justify-content: center; touch-action: pan-y; transition: transform 160ms ease; }
+.flash { position: relative; min-height: 240px; justify-content: center; touch-action: pan-y; transition: transform 160ms ease; }
 .flash.dragging { transition: none; }
+@media (prefers-reduced-motion: reduce) {
+  .flash { transition: none; }
+}
 .swipe-hint {
   border: 1px dashed var(--border);
   background: transparent;
   color: var(--muted);
   font-weight: 600;
 }
+.swipe-stamp {
+  position: absolute;
+  top: 14px;
+  margin: 0;
+  padding: 4px 12px;
+  border-radius: 999px;
+  color: #fff;
+  font-size: 0.85rem;
+  font-weight: 700;
+  pointer-events: none;
+}
+.swipe-stamp.info { left: 14px; background: var(--primary); }
+.swipe-stamp.easy { left: 14px; background: var(--easy); }
+.swipe-stamp.again { right: 14px; background: var(--again); }
+.undo-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 8px 8px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.undo-bar button { font-weight: 700; }
 .label { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin: 0 0 2px; }
 .original { font-size: 1.4rem; font-weight: 600; margin: 0; overflow-wrap: anywhere; }
 .alts { font-size: 1.15rem; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
