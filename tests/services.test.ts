@@ -9,7 +9,7 @@ import {
   replaceAllData,
   validateBackup,
 } from '../src/services/backup';
-import { forgetTodaySession, getOrCreateSession, openSessionTimer, pauseSessionTimer, rateCard } from '../src/services/session';
+import { forgetTodaySession, getOrCreateSession, openSessionTimer, pauseSessionTimer, rateCard, undoRating } from '../src/services/session';
 import { getSheetUrl, setSheetUrl } from '../src/data/settings';
 import {
   applySnapshot,
@@ -20,6 +20,7 @@ import {
   syncCorrections,
   validateSheetUrl,
 } from '../src/services/sync';
+import type { ReviewState } from '../src/types';
 import { freshDb, makeCorrections } from './helpers';
 
 const HEADER = 'Date,Original,Alternatives,Corrected,Explanation';
@@ -201,6 +202,63 @@ describe('session persistence', () => {
     const reopened = (await openSessionTimer(db, session.date, new Date('2026-11-20T18:00:00.000Z')))!;
     expect(reopened.elapsedMs).toBe(6500);
     expect(reopened.timerStartedAt).toBeUndefined();
+  });
+
+  it('undoes only the latest rating and restores the previous schedule', async () => {
+    const db = freshDb();
+    await applySnapshot(db, { corrections: await makeCorrections(3), duplicates: [], skippedRows: 0 });
+    const now = new Date(2026, 10, 20, 9, 0);
+    const session = (await getOrCreateSession(db, now))!;
+    const [firstId, secondId] = session.cardIds;
+    const prior: ReviewState = {
+      correctionId: secondId,
+      reviewCount: 2,
+      easyStreak: 2,
+      lastRating: 'easy',
+      lastReviewedAt: '2026-11-01T00:00:00.000Z',
+      nextDueDate: '2026-11-10',
+    };
+    await db.reviewStates.put(prior);
+
+    const first = await rateCard(db, session.date, firstId, 'easy', now);
+    const second = await rateCard(db, session.date, secondId, 'hard', now);
+    expect(first.undo?.previousState).toBeNull();
+    expect(second.undo?.previousState).toMatchObject(prior);
+    expect(await db.reviewEvents.count()).toBe(2);
+
+    const ignored = await undoRating(db, first.undo!);
+    expect(ignored.completedCardIds).toEqual([firstId, secondId]);
+    expect(await db.reviewStates.get(secondId)).toMatchObject({ lastRating: 'hard', reviewCount: 3, easyStreak: 0 });
+
+    const restored = await undoRating(db, second.undo!);
+    expect(restored.completedCardIds).toEqual([firstId]);
+    expect(restored.currentIndex).toBe(1);
+    expect(await db.reviewStates.get(secondId)).toEqual(prior);
+    expect(await db.reviewEvents.count()).toBe(1);
+
+    const cleared = await undoRating(db, first.undo!);
+    expect(cleared.completedCardIds).toEqual([]);
+    expect(cleared.currentIndex).toBe(0);
+    expect(await db.reviewStates.get(firstId)).toBeUndefined();
+    expect(await db.reviewEvents.count()).toBe(0);
+
+    const repeat = await undoRating(db, first.undo!);
+    expect(repeat.completedCardIds).toEqual([]);
+  });
+
+  it('undoes the last card of a finished session without reopening the clock', async () => {
+    const db = freshDb();
+    await applySnapshot(db, { corrections: await makeCorrections(1), duplicates: [], skippedRows: 0 });
+    const start = new Date('2026-11-20T17:00:00.000Z');
+    const session = (await getOrCreateSession(db, start))!;
+    await openSessionTimer(db, session.date, start);
+    const finished = await rateCard(db, session.date, session.cardIds[0], 'easy', new Date('2026-11-20T17:00:05.000Z'));
+    expect(finished.session.timerStartedAt).toBeUndefined();
+    const restored = await undoRating(db, finished.undo!);
+    expect(restored.completedCardIds).toEqual([]);
+    expect(restored.currentIndex).toBe(0);
+    expect(restored.elapsedMs).toBe(finished.session.elapsedMs);
+    expect(restored.timerStartedAt).toBeUndefined();
   });
 
   it('does not persist an empty session', async () => {

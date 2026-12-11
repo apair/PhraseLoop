@@ -6,6 +6,15 @@ import { buildDailySession, firstUnansweredIndex } from '../lib/selection';
 import { discardOpenInterval, isSessionComplete, pauseTimer, resumeTimer } from '../lib/timer';
 import type { DailySession, Rating, ReviewEvent, ReviewState } from '../types';
 
+/** Enough to reverse the most recent rating. Held in memory, not in the database. */
+export interface RatingUndo {
+  sessionDate: string;
+  correctionId: string;
+  eventId: string;
+  /** Null when this rating created the card's review state. */
+  previousState: ReviewState | null;
+}
+
 let sessionWrites: Promise<unknown> = Promise.resolve();
 
 function enqueue<T>(task: () => Promise<T>): Promise<T> {
@@ -85,14 +94,15 @@ export async function rateCard(
   correctionId: string,
   rating: Rating,
   now: Date = new Date(),
-): Promise<{ session: DailySession; state: ReviewState }> {
+): Promise<{ session: DailySession; state: ReviewState; undo?: RatingUndo }> {
   return enqueue(() => db.transaction('rw', db.sessions, db.reviewStates, db.reviewEvents, async () => {
     const session = await db.sessions.get(sessionDate);
     if (!session) throw new Error(`No session for ${sessionDate}`);
     if (!session.cardIds.includes(correctionId)) {
       throw new Error('Card is not part of this session');
     }
-    const previous = (await db.reviewStates.get(correctionId)) ?? emptyState(correctionId);
+    const existing = await db.reviewStates.get(correctionId);
+    const previous = existing ?? emptyState(correctionId);
     if (session.completedCardIds.includes(correctionId)) {
       return { session, state: previous };
     }
@@ -114,6 +124,42 @@ export async function rateCard(
     await db.reviewStates.put(state);
     await db.reviewEvents.add(event);
     await db.sessions.put(timed);
-    return { session: timed, state };
+    const undo: RatingUndo = {
+      sessionDate,
+      correctionId,
+      eventId: event.id,
+      previousState: existing ? { ...existing } : null,
+    };
+    return { session: timed, state, undo };
+  }));
+}
+
+/**
+ * Reverse the latest rating. A token that is no longer the latest rating
+ * leaves the session unchanged, so a late undo cannot rewind an earlier card.
+ */
+export async function undoRating(db: Db, undo: RatingUndo): Promise<DailySession> {
+  return enqueue(() => db.transaction('rw', db.sessions, db.reviewStates, db.reviewEvents, async () => {
+    const session = await db.sessions.get(undo.sessionDate);
+    if (!session) throw new Error(`No session for ${undo.sessionDate}`);
+    const event = await db.reviewEvents.get(undo.eventId);
+    const latest = session.completedCardIds[session.completedCardIds.length - 1];
+    const previous = undo.previousState;
+    const previousMatches = !previous || previous.correctionId === undo.correctionId;
+    if (!event || event.correctionId !== undo.correctionId || latest !== undo.correctionId || !previousMatches) {
+      return session;
+    }
+
+    const completedCardIds = session.completedCardIds.slice(0, -1);
+    const next: DailySession = {
+      ...session,
+      completedCardIds,
+      currentIndex: firstUnansweredIndex({ cardIds: session.cardIds, completedCardIds }),
+    };
+    if (previous) await db.reviewStates.put(previous);
+    else await db.reviewStates.delete(undo.correctionId);
+    await db.reviewEvents.delete(undo.eventId);
+    await db.sessions.put(next);
+    return next;
   }));
 }
